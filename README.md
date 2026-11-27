@@ -7,23 +7,21 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/ecies/rs-post-quantum/ci.yml)](https://github.com/ecies/rs-post-quantum/actions)
 [![Codecov](https://img.shields.io/codecov/c/github/ecies/rs-post-quantum.svg)](https://codecov.io/gh/ecies/rs-post-quantum)
 
-Post-quantum public-key encryption in Rust — the **ML-KEM (FIPS 203)** counterpart to [`eciesrs`](https://github.com/ecies/rs). It replaces elliptic-curve key agreement with Module-Lattice-Based Key Encapsulation and pairs it with authenticated symmetric encryption (**AES-256-GCM** or **XChaCha20-Poly1305**).
+Post-quantum public-key encryption in Rust — the **ML-KEM (FIPS 203)** counterpart to [`eciesrs`](https://github.com/ecies/rs). Each encryption encapsulates a fresh 32-byte shared secret to the recipient's ML-KEM public key and encrypts the message with authenticated symmetric encryption (**AES-256-GCM** or **XChaCha20-Poly1305**).
 
-- **Wire-compatible with JavaScript/TypeScript:** payloads encrypted by this crate can be decrypted by [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum), and vice versa.
-- **`no_std` + `alloc` & WASM ready:** runs on native targets, `wasm32-unknown-unknown`, `wasm32-wasip2`, and embedded targets.
-- **Pure Rust by default:** `#![forbid(unsafe_code)]`, with an optional OpenSSL AES backend for faster bulk encryption.
+- **Wire-compatible with JavaScript/TypeScript:** payloads interoperate in both directions with [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum).
+- **`no_std` + `alloc` and WASM ready:** supports native targets, `wasm32-unknown-unknown`, `wasm32-wasip2`, and embedded `no_std` targets (with an application-selected `getrandom` backend).
+- **Pure Rust by default:** this crate uses `#![forbid(unsafe_code)]`; enable the optional `aes-openssl` feature on native targets for faster bulk AES-256-GCM.
 
-## Install
+## Quick start
+
+Add the crate (requires **Rust 1.94** or later):
 
 ```bash
 cargo add ecies-post-quantum
 ```
 
-Requires **Rust 1.94** or later.
-
-## Quick start
-
-By default, `encrypt` and `decrypt` use **ML-KEM-768** and **AES-256-GCM** with a 16-byte nonce:
+`encrypt` and `decrypt` use **ML-KEM-768** with **AES-256-GCM** (16-byte nonce) by default:
 
 ```rust
 use ecies_post_quantum::config::AsymmetricAlgorithm;
@@ -37,9 +35,13 @@ let encrypted = encrypt(pk.as_bytes(), msg).unwrap();
 assert_eq!(decrypt(sk.as_bytes(), &encrypted).unwrap(), msg);
 ```
 
+## Sponsors
+
+<a href="https://dotenvx.com"><img alt="dotenvx" src="https://dotenvx.com/logo.png" width="200" height="200"/></a>
+
 ## Configuration
 
-Use `encrypt_with_config` and `decrypt_with_config` to select a different ML-KEM parameter set, symmetric cipher, or AES-GCM nonce length:
+Use `encrypt_with_config` and `decrypt_with_config` to pick a different ML-KEM parameter set, symmetric cipher, or AES-GCM nonce length:
 
 ```rust
 use ecies_post_quantum::config::{AsymmetricAlgorithm, Config, SymmetricAlgorithm};
@@ -57,9 +59,9 @@ let encrypted = encrypt_with_config(pk.as_bytes(), b"hello", &config).unwrap();
 assert_eq!(decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap(), b"hello");
 ```
 
-> **Note:** Both sides must agree on the `Config` out of band — payloads do not carry algorithm metadata.
+> **Note:** Payloads carry no algorithm metadata. Both sides must agree on `Config` out of band.
 
-`Config` mirrors `@ecies/post-quantum`'s `Config` options and defaults:
+`Config` mirrors [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum)'s options and defaults:
 
 | Field | Rust values | JS values | Default |
 | --- | --- | --- | --- |
@@ -69,14 +71,15 @@ assert_eq!(decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap(), b"h
 
 `symmetric_nonce_length` is ignored when `symmetric_algorithm` is `XChaCha20`, which always uses a 24-byte nonce.
 
-### Choosing a configuration
+### Choosing options
 
-- **ML-KEM parameter set:** `MlKem768` is the NIST-recommended default (FIPS 203, Section 8). Use `MlKem1024` if you want a higher security category and can accept larger keys and ciphertexts, or `MlKem512` if smaller payloads matter more.
-- **Symmetric cipher:** `Aes256Gcm` is fastest on CPUs with hardware AES instructions. Choose `XChaCha20` on targets without hardware AES acceleration.
+- **ML-KEM parameter set:** `MlKem768` is the NIST-recommended default (FIPS 203, Section 8). Choose `MlKem1024` for a higher security category at the cost of larger keys and ciphertexts, or `MlKem512` when smaller payloads matter more.
+- **Symmetric cipher:** `Aes256Gcm` is fastest on CPUs with hardware AES instructions; choose `XChaCha20` on targets without hardware AES acceleration.
+- **AES-GCM nonce length:** `NonceLength::Sixteen` matches `@ecies/post-quantum`'s default; `NonceLength::Twelve` uses standard 96-bit AES-GCM nonces. Both are safe here because every encryption derives a fresh key.
 
 ### Optional OpenSSL AES backend
 
-AES-256-GCM runs in pure Rust by default. Enable the `aes-openssl` feature to use OpenSSL instead, which significantly speeds up large messages (XChaCha20-Poly1305 always stays pure Rust):
+AES-256-GCM runs in pure Rust by default. On native targets, enable `aes-openssl` to accelerate large AES-256-GCM messages with OpenSSL (`XChaCha20` remains pure Rust):
 
 ```toml
 ecies-post-quantum = { version = "0.1", features = ["aes-openssl"] }
@@ -84,9 +87,9 @@ ecies-post-quantum = { version = "0.1", features = ["aes-openssl"] }
 
 This links against the system OpenSSL library (on Windows, CI installs it via vcpkg).
 
-## Storing the secret key
+## Storing secret keys
 
-Expanded ML-KEM secret keys are large (1,632 to 3,168 bytes). For persistence, store the **64-byte `Seed`** instead:
+Expanded ML-KEM secret keys are large (1,632–3,168 bytes). For storage, persist a **64-byte `Seed`** instead:
 
 ```rust
 use ecies_post_quantum::config::AsymmetricAlgorithm;
@@ -102,28 +105,33 @@ let encrypted = encrypt(pk.as_bytes(), b"hello").unwrap();
 assert_eq!(decrypt(seed.as_bytes(), &encrypted).unwrap(), b"hello");
 ```
 
-Keep these details in mind when working with seeds:
+When using seeds:
 
-- **Track the parameter set:** a seed does not record which ML-KEM parameter set it belongs to, so derive keys and decrypt with the same `AsymmetricAlgorithm`.
-- **Performance:** passing a seed directly to `decrypt` re-expands the secret key on every call. If you decrypt many messages in memory, expand it once with `keypair_from_seed` and reuse the `SecretKey`.
-- **JavaScript interop:** `keypair_from_seed` matches `keygen(seed)` in [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum). Unlike Rust's `decrypt`, `@ecies/post-quantum`'s `decrypt` only accepts the expanded secret key, so expand the seed in JS first.
+- **Store the parameter set alongside the seed:** a seed is not tied to an `AsymmetricAlgorithm`, so derive keys and decrypt with the same one.
+- **Expand once for repeated decryption:** passing a seed to `decrypt` or `decrypt_with_config` re-expands the secret key on every call. Call `keypair_from_seed` once and reuse the `SecretKey` when decrypting many messages.
+- **JavaScript interop:** `keypair_from_seed` matches `keygen(seed)` in [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum). Because `@ecies/post-quantum`'s `decrypt` only accepts an expanded secret key, expand the seed in JS before calling it.
 
-## API overview
+## API reference
 
-### Encrypt and decrypt
+### Functions
 
-- `encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` — encrypts `msg` using the default config (ML-KEM-768 + AES-256-GCM-16).
-- `decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` — decrypts a payload from `encrypt` using either an expanded secret key or its 64-byte seed.
-- `encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` — encrypts with an explicit `Config`.
-- `decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` — decrypts with the matching `Config`, using either an expanded secret key or its 64-byte seed.
+| Function | Description |
+| --- | --- |
+| `encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` | Encrypts `msg` with the default `Config` (ML-KEM-768 + AES-256-GCM-16). |
+| `decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` | Decrypts a default-config payload using an expanded secret key or 64-byte seed. |
+| `encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` | Encrypts `msg` with an explicit `Config`. |
+| `decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` | Decrypts a payload with the matching `Config`, using an expanded secret key or 64-byte seed. |
+| `utils::generate_keypair(algorithm: AsymmetricAlgorithm) -> Result<(SecretKey, PublicKey), Error>` | Generates a key pair from the system RNG. |
+| `utils::generate_seed() -> Result<Seed, Error>` | Generates a 64-byte `Seed` from the system RNG. |
+| `utils::keypair_from_seed(algorithm: AsymmetricAlgorithm, seed: &[u8; 64]) -> (SecretKey, PublicKey)` | Deterministically derives a key pair from a 64-byte seed. |
 
-### Key generation and key types
+### Key types
 
-- `utils::generate_keypair(algorithm: AsymmetricAlgorithm) -> Result<(SecretKey, PublicKey), Error>` — generates a key pair from the system RNG.
-- `utils::generate_seed() -> Result<Seed, Error>` — generates a 64-byte seed from the system RNG.
-- `utils::keypair_from_seed(algorithm: AsymmetricAlgorithm, seed: &[u8; 64]) -> (SecretKey, PublicKey)` — deterministically derives a key pair from a 64-byte seed.
-- `PublicKey` and `SecretKey` expose `as_bytes()` and `algorithm()`; `Seed` exposes `as_bytes()`.
-- `SecretKey` and `Seed` are zeroized on drop, compared in constant time, redacted in `Debug`, and do not implement `Clone`.
+| Type | Methods | Handling |
+| --- | --- | --- |
+| `PublicKey` | `as_bytes() -> &[u8]`, `algorithm() -> AsymmetricAlgorithm` | Implements `Clone`, `Debug`, `Eq`, `PartialEq`, `Hash`. |
+| `SecretKey` | `as_bytes() -> &[u8]`, `algorithm() -> AsymmetricAlgorithm` | Zeroized on drop, constant-time `PartialEq`/`Eq`, redacted in `Debug`, not `Clone`. |
+| `Seed` | `as_bytes() -> &[u8; 64]` | Heap-allocated (moves do not copy bytes), zeroized on drop, constant-time `PartialEq`/`Eq`, redacted in `Debug`, not `Clone`. |
 
 ### Errors (`Error`)
 
@@ -131,12 +139,25 @@ Keep these details in mind when working with seeds:
 | --- | --- |
 | `InvalidPublicKey` | Wrong length for the parameter set, or failed the FIPS 203 modulus check. |
 | `InvalidSecretKey` | Neither a 64-byte seed nor a valid-length expanded key, or failed the FIPS 203 hash check. |
-| `InvalidMessage` | During decryption: payload is too short, tampered with, or encrypted for a different key or config. During encryption: message exceeds the symmetric cipher's length limit. |
+| `InvalidMessage` | Decryption: payload is too short, tampered with, or encrypted for a different key or `Config`. Encryption: message exceeds the symmetric cipher's length limit. |
 | `RngFailure` | The system random number generator failed. |
 
-## Key and payload formats
+`Error`, `config::AsymmetricAlgorithm`, and `config::SymmetricAlgorithm` are marked `#[non_exhaustive]`. The `consts` module exports the wire-format size constants (`ML_KEM_512_PKE_SIZE`, `ML_KEM_768_PKE_SIZE`, `ML_KEM_1024_PKE_SIZE`, and `XCHACHA20_NONCE_LENGTH`).
 
-Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key) and use the exact same byte encoding as `@noble/post-quantum`'s `publicKey` and `secretKey`. A seed is the 64-byte concatenation `d || z` from FIPS 203.
+## Wire format and JavaScript interop
+
+Each encrypted payload uses the layout:
+
+```text
+ML-KEM ciphertext || nonce (16, 12, or 24 B) || tag (16 B) || encrypted message
+```
+
+- **Nonce:** 16 or 12 bytes for AES-256-GCM; 24 bytes for XChaCha20-Poly1305.
+- **Tag:** 16-byte AEAD authentication tag.
+- **Encrypted message:** same length as the plaintext.
+- **Total overhead:** `ML-KEM ciphertext + nonce + 16` bytes (1,120 bytes with the default ML-KEM-768 + AES-256-GCM-16 config).
+
+Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key), matching `@noble/post-quantum`'s `publicKey` and `secretKey`. A seed is the 64-byte concatenation `d || z` from FIPS 203.
 
 | Component (bytes) | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 | --- | --- | --- | --- |
@@ -145,83 +166,80 @@ Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key)
 | Secret key (seed) | 64 | 64 | 64 |
 | ML-KEM ciphertext | 768 | 1,088 | 1,568 |
 
-Each encrypted payload has the layout:
+CI tests interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher configuration (AES-256-GCM with 16- and 12-byte nonces, and XChaCha20-Poly1305), on both `x86_64` (AVX2) and `aarch64` (NEON):
 
-```text
-ML-KEM ciphertext || nonce (16, 12, or 24 B) || tag (16 B) || encrypted message
-```
-
-- **Nonce:** 16 or 12 bytes for AES-256-GCM, 24 bytes for XChaCha20-Poly1305.
-- **Tag:** 16-byte AEAD authentication tag.
-- **Encrypted message:** same length as the plaintext.
-
-## Cross-language compatibility
-
-CI verifies interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher, on both `x86_64` (AVX2) and `aarch64` (NEON):
-
-- JavaScript decrypts payloads encrypted by Rust (both pure Rust and OpenSSL AES builds).
+- JavaScript decrypts payloads encrypted by Rust (both pure Rust and `aes-openssl` builds).
 - Rust decrypts payloads encrypted by JavaScript, using both committed vectors and freshly generated payloads on every run.
 
-## WASM and `no_std`
+## WASM, `no_std`, and stack requirements
 
 This crate is `#![no_std]` with `alloc`.
 
-Key generation and encryption rely on [`getrandom`](https://docs.rs/getrandom), which intentionally leaves the randomness backend up to the final application on targets without an OS:
+### Randomness backends (`getrandom`)
 
-- **Browsers and Node.js (`wasm32-unknown-unknown`):** enable `getrandom`'s `wasm_js` feature in your own `Cargo.toml`:
+Key generation and encryption rely on [`getrandom`](https://docs.rs/getrandom), which leaves backend selection to the final application on targets without an OS:
+
+- **Browsers and Node.js (`wasm32-unknown-unknown`):** enable `getrandom`'s `wasm_js` feature in your `Cargo.toml`:
 
   ```toml
   [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
   getrandom = { version = "0.4", features = ["wasm_js"] }
   ```
 
-- **Embedded and custom runtimes (e.g., `thumbv7em-none-eabihf`):** select one of `getrandom`'s [opt-in backends](https://docs.rs/getrandom/latest/getrandom/#opt-in-backends), such as `custom`. A backend must be configured even for decrypt-only builds — with `unsupported`, decryption succeeds while key generation and encryption return `Error::RngFailure`.
-- **Stack size:** key generation, encryption, and decryption each wipe **80 KiB** of stack via `zeroize::zeroize_stack` before returning. Callers — especially on `no_std` targets without stack guard pages, where a stack overflow silently corrupts adjacent memory — should ensure at least **84 KiB** of free stack space before calling into this crate in optimized builds. Unoptimized debug builds need far more: up to about 500 KiB on x86_64 and 350 KiB on aarch64.
+- **Embedded and custom runtimes (e.g. `thumbv7em-none-eabihf`):** pick one of `getrandom`'s [opt-in backends](https://docs.rs/getrandom/latest/getrandom/#opt-in-backends), such as `custom`. A backend is required even for decrypt-only builds — with `unsupported`, decryption succeeds while key generation and encryption return `Error::RngFailure`.
 
-CI runs the test suite on `wasm32-unknown-unknown` under Node.js and checks compilation for `wasm32-wasip2`.
+CI runs the library and integration tests on `wasm32-unknown-unknown` under Node.js and checks compilation of the library, tests, and examples for `wasm32-wasip2`.
+
+### Stack space
+
+Key derivation (`generate_keypair`, `keypair_from_seed`), encryption, and decryption each wipe **80 KiB** of stack via `zeroize::zeroize_stack` before returning:
+
+| Build profile | Recommended free stack | Notes |
+| --- | --- | --- |
+| Optimized (`--release`, `opt-level = "s"`, LTO) | **≥ 84 KiB** | Inner frames stay within 80 KiB and unwind before the wipe; the 4 KiB margin covers the outer frame and call overhead. |
+| Debug (unoptimized) | **Up to ~500 KiB (`x86_64`) / ~350 KiB (`aarch64`)** | Measured in CI (`cargo run -- --measure` in `tests/stack-probe`); inner frames exceed the 80 KiB wipe. |
+
+This matters most on `no_std` targets without stack guard pages, where a stack overflow silently corrupts adjacent memory. See [Secret zeroization](#secret-zeroization) for details and limitations.
 
 ## Security
 
 > **Audit status:** This crate has not had an independent security audit, and its underlying ML-KEM implementation (`libcrux`) is currently pre-release (`0.0.x`).
 
-### ML-KEM implementation
+### ML-KEM backend
 
-ML-KEM is provided by [`libcrux-ml-kem`](https://github.com/cryspen/libcrux) `0.0.12`:
+ML-KEM is provided by [`libcrux-ml-kem`](https://github.com/cryspen/libcrux) `=0.0.12`:
 
 - **Verified parts:** `libcrux` formally verifies (with hax and F\*) its portable and AVX2 implementations of field arithmetic, NTT, and serialization, as well as its generic high-level ML-KEM algorithms.
 - **Unverified parts:** its [verification status](https://github.com/cryspen/libcrux/blob/24330863b3d1d4179e4bcea8cef6bf6fa313057e/libcrux-ml-kem/proofs/verification_status.md) still lists unproven components, including the IND-CPA scheme and sampling. Its SHA-3 dependency (`libcrux-sha3`) is marked pre-verification, and its `aarch64` NEON backend is not verified ([RUSTSEC-2025-0133](https://osv.dev/vulnerability/RUSTSEC-2025-0133), now fixed, was in the NEON code).
 - **Side channels:** `libcrux` checks secret independence in its portable code via types and inspects generated assembly, which it describes as best-effort — the compiler gives no constant-time guarantee, and compiled machine code is not formally verified against side channels.
 
-### Key checks and implicit rejection
+### Protocol design and key validation
 
-- **Public keys:** `encrypt` runs the FIPS 203 Section 7.2 modulus check before encapsulating.
-- **Secret keys:** `decrypt` runs the FIPS 203 Section 7.3 hash check on expanded secret keys. When decrypting from a 64-byte seed, the derived key satisfies this check by construction, so it is skipped.
-- **Tampered or mismatched payloads:** a wrong key or modified ciphertext triggers ML-KEM implicit rejection (producing a pseudorandom shared secret), so AEAD verification fails and decryption returns `Error::InvalidMessage`.
+- **Public-key check:** `encrypt` and `encrypt_with_config` run the FIPS 203 Section 7.2 modulus check before encapsulating.
+- **Secret-key check:** `decrypt` and `decrypt_with_config` run the FIPS 203 Section 7.3 hash check on expanded secret keys. When decrypting from a 64-byte seed, the derived key satisfies this check by construction, so it is skipped.
+- **Implicit rejection:** a wrong key or tampered ciphertext triggers ML-KEM implicit rejection (producing a pseudorandom shared secret), causing AEAD verification to fail with `Error::InvalidMessage`.
+- **Direct shared secret (no separate KDF):** the 32-byte ML-KEM shared secret is used directly as the AEAD key (without HKDF), matching `@ecies/post-quantum`. ML-KEM already derives this secret with SHA-3, and each encryption generates a fresh key — so every AEAD key encrypts at most one message, which also makes random 12-byte AES-256-GCM nonces safe.
 
-### No separate KDF
+### Secret zeroization
 
-The 32-byte ML-KEM shared secret is used directly as the AEAD key (without HKDF), matching `@ecies/post-quantum`. ML-KEM already derives this secret with SHA-3, and every encryption generates a fresh key — so each AEAD key encrypts at most one message, which also makes random 12-byte AES-256-GCM nonces safe.
+**What is wiped:**
 
-### Secret material
-
-**What is zeroized:**
-
-- `SecretKey` and `Seed` are wiped on drop (`Seed` is heap-allocated so moving it does not copy its bytes).
-- Shared secrets, per-encryption randomness, and the expanded-key copy passed into `libcrux` during decryption are wiped after use.
-- Key derivation (`generate_keypair`, `keypair_from_seed`), encryption (`encrypt`, `encrypt_with_config`), and decryption (`decrypt`, `decrypt_with_config`, including failed decryptions after decapsulation) run inside an `#[inline(never)]` frame followed by `zeroize::zeroize_stack` (80 KiB). This wipes the stack frames left by `libcrux`, the symmetric ciphers, and this crate in optimized builds (verified in CI on `x86_64`/AVX2, `aarch64`/NEON, `opt-level = "s"`, LTO, and `libcrux`'s portable path).
+- `SecretKey` and `Seed` are zeroized on drop (`Seed` is heap-allocated so moving it does not copy its bytes).
+- Ephemeral secrets — ML-KEM shared secrets, per-encryption randomness, pure-Rust symmetric cipher key states (`aes-gcm` / `chacha20poly1305` with `zeroize`), the expanded-key copy passed into `libcrux` during decryption, and unauthenticated plaintext buffers on OpenSSL AES tag failure — are wiped after use.
+- Key derivation (`generate_keypair`, `keypair_from_seed`), encryption (`encrypt`, `encrypt_with_config`), and decryption (`decrypt`, `decrypt_with_config`, including error paths once the secret key is read) run inside an `#[inline(never)]` frame followed by `zeroize::zeroize_stack` (80 KiB). This clears the stack frames left by `libcrux`, the symmetric ciphers, and this crate in optimized builds (verified in CI by `tests/stack-probe` on `x86_64`/AVX2 and `aarch64`/NEON across release, `aes-openssl`, `opt-level = "s"`, LTO, and `libcrux`'s portable path).
 
 **Known limitations (out of reach of stack wiping):**
 
-- **Best-effort guarantee:** `zeroize::zeroize_stack` relies on `#[inline(never)]` not being ignored by the compiler and on stack usage staying within 80 KiB. Unoptimized debug builds use much deeper frames, so copies of secrets, including whole expanded keys, remain deeper than the 80 KiB the wipe covers.
+- **Best-effort guarantee:** `zeroize::zeroize_stack` relies on the compiler honoring `#[inline(never)]` and on stack usage staying within 80 KiB. Unoptimized debug builds use much deeper frames, leaving copies of secrets — including whole expanded keys — deeper than the 80 KiB the wipe covers.
 - **CPU and vector registers:** registers can still hold key material after a call returns, and a later signal handler may save them to the stack.
-- **WASM locals:** on WebAssembly, the wipe only covers the linear-memory shadow stack; values the engine keeps in WASM locals live on its own stack and are out of reach.
-- **Caller copies:** any copies of keys, seeds, or plaintexts that your application creates or persists remain your responsibility to protect.
+- **WASM locals:** on WebAssembly, the wipe covers only the linear-memory shadow stack; values the engine keeps in WASM locals live on its own stack and are out of reach.
+- **Caller copies:** any copies of keys, seeds, or plaintexts your application creates or persists remain your responsibility to protect.
 
 ### Dependencies and audits
 
 Because `libcrux` releases are `0.0.x`, `libcrux-ml-kem` is pinned to an exact version (`=0.0.12`), and upstream fixes are delivered through releases of this crate.
 
-`cargo audit` runs on pushes, pull requests to `main`, and weekly. It fails on any advisory except `RUSTSEC-2026-0173` (`proc-macro-error2` is unmaintained, and is only reached by `libcrux`'s `cfg(hax)` builds).
+`cargo audit --deny warnings` runs on pushes, pull requests to `main`, and weekly. It fails on any advisory except `RUSTSEC-2026-0173` (`proc-macro-error2` is unmaintained, and is only reached under `libcrux-intrinsics`' `cfg(hax)`).
 
 ## Benchmarks
 
@@ -232,7 +250,7 @@ cargo bench
 cargo bench --features aes-openssl
 ```
 
-The suite benchmarks key generation for each ML-KEM level, plus encryption and decryption of 32 B, 100 MiB, and 200 MiB messages using the default AES-256-GCM configuration.
+The suite benchmarks key generation for each ML-KEM level, plus encryption and decryption of 32 B, 100 MiB, and 200 MiB messages using the default AES-256-GCM configuration (16-byte nonce).
 
 Measured on an Apple M4 (24 GiB, macOS 26.7) with Rust 1.100.0 and Homebrew OpenSSL 4.1 (2026-11-21):
 
