@@ -35,10 +35,6 @@ let encrypted = encrypt(pk.as_bytes(), msg).unwrap();
 assert_eq!(decrypt(sk.as_bytes(), &encrypted).unwrap(), msg);
 ```
 
-## Sponsors
-
-<a href="https://dotenvx.com"><img alt="dotenvx" src="https://dotenvx.com/logo.png" width="200" height="200"/></a>
-
 ## Configuration
 
 Use `encrypt_with_config` and `decrypt_with_config` to pick a different ML-KEM parameter set, symmetric cipher, or AES-GCM nonce length:
@@ -115,23 +111,47 @@ When using seeds:
 
 ### Functions
 
-| Function | Description |
-| --- | --- |
-| `encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` | Encrypts `msg` with the default `Config` (ML-KEM-768 + AES-256-GCM-16). |
-| `decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>` | Decrypts a default-config payload using an expanded secret key or 64-byte seed. |
-| `encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` | Encrypts `msg` with an explicit `Config`. |
-| `decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>` | Decrypts a payload with the matching `Config`, using an expanded secret key or 64-byte seed. |
-| `utils::generate_keypair(algorithm: AsymmetricAlgorithm) -> Result<(SecretKey, PublicKey), Error>` | Generates a key pair from the system RNG. |
-| `utils::generate_seed() -> Result<Seed, Error>` | Generates a 64-byte `Seed` from the system RNG. |
-| `utils::keypair_from_seed(algorithm: AsymmetricAlgorithm, seed: &[u8; 64]) -> (SecretKey, PublicKey)` | Deterministically derives a key pair from a 64-byte seed. |
+```rust,ignore
+// ecies_post_quantum
+/// Encrypts `msg` with the default `Config` (ML-KEM-768 + AES-256-GCM-16).
+pub fn encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
+/// Decrypts a default-config payload using an expanded secret key or 64-byte seed.
+pub fn decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
+/// Encrypts `msg` with an explicit `Config`.
+pub fn encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
+/// Decrypts a payload with the matching `Config`, using an expanded secret key or 64-byte seed.
+pub fn decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
+
+// ecies_post_quantum::utils
+/// Generates a key pair from the system RNG.
+pub fn generate_keypair(algorithm: AsymmetricAlgorithm) -> Result<(SecretKey, PublicKey), Error>;
+/// Generates a 64-byte `Seed` from the system RNG.
+pub fn generate_seed() -> Result<Seed, Error>;
+/// Deterministically derives a key pair from a 64-byte seed.
+pub fn keypair_from_seed(algorithm: AsymmetricAlgorithm, seed: &[u8; 64]) -> (SecretKey, PublicKey);
+```
 
 ### Key types
 
-| Type | Methods | Handling |
-| --- | --- | --- |
-| `PublicKey` | `as_bytes() -> &[u8]`, `algorithm() -> AsymmetricAlgorithm` | Implements `Clone`, `Debug`, `Eq`, `PartialEq`, `Hash`. |
-| `SecretKey` | `as_bytes() -> &[u8]`, `algorithm() -> AsymmetricAlgorithm` | Zeroized on drop, constant-time `PartialEq`/`Eq`, redacted in `Debug`, not `Clone`. |
-| `Seed` | `as_bytes() -> &[u8; 64]` | Heap-allocated (moves do not copy bytes), zeroized on drop, constant-time `PartialEq`/`Eq`, redacted in `Debug`, not `Clone`. |
+```rust,ignore
+// ecies_post_quantum
+impl PublicKey {
+    pub fn as_bytes(&self) -> &[u8];
+    pub fn algorithm(&self) -> AsymmetricAlgorithm;
+}
+
+impl SecretKey {
+    /// The expanded FIPS 203 decapsulation key.
+    pub fn as_bytes(&self) -> &[u8];
+    pub fn algorithm(&self) -> AsymmetricAlgorithm;
+}
+
+impl Seed {
+    pub fn as_bytes(&self) -> &[u8; 64];
+}
+```
+
+`PublicKey` implements `Clone`, `Debug`, `Eq`, `PartialEq`, and `Hash`. `SecretKey` and `Seed` are zeroized on drop, compared in constant time by `PartialEq`/`Eq`, redacted in `Debug`, and do not implement `Clone`. `Seed` is heap-allocated, so moving it does not copy its bytes.
 
 ### Errors (`Error`)
 
@@ -142,7 +162,7 @@ When using seeds:
 | `InvalidMessage` | Decryption: payload is too short, tampered with, or encrypted for a different key or `Config`. Encryption: message exceeds the symmetric cipher's length limit. |
 | `RngFailure` | The system random number generator failed. |
 
-`Error`, `config::AsymmetricAlgorithm`, and `config::SymmetricAlgorithm` are marked `#[non_exhaustive]`. The `consts` module exports the wire-format size constants (`ML_KEM_512_PKE_SIZE`, `ML_KEM_768_PKE_SIZE`, `ML_KEM_1024_PKE_SIZE`, and `XCHACHA20_NONCE_LENGTH`).
+`Error`, `config::AsymmetricAlgorithm`, and `config::SymmetricAlgorithm` are marked `#[non_exhaustive]`. The `consts` module exports the wire-format size constants: the ML-KEM ciphertext lengths (`ML_KEM_512_PKE_SIZE`, `ML_KEM_768_PKE_SIZE`, `ML_KEM_1024_PKE_SIZE`) and `XCHACHA20_NONCE_LENGTH`.
 
 ## Wire format and JavaScript interop
 
@@ -197,7 +217,7 @@ Key derivation (`generate_keypair`, `keypair_from_seed`), encryption, and decryp
 | Build profile | Recommended free stack | Notes |
 | --- | --- | --- |
 | Optimized (`--release`, `opt-level = "s"`, LTO) | **≥ 84 KiB** | Inner frames stay within 80 KiB and unwind before the wipe; the 4 KiB margin covers the outer frame and call overhead. |
-| Debug (unoptimized) | **Up to ~500 KiB (`x86_64`) / ~350 KiB (`aarch64`)** | Measured in CI (`cargo run -- --measure` in `tests/stack-probe`); inner frames exceed the 80 KiB wipe. |
+| Debug (unoptimized) | **≥ 710 KiB (`x86_64`) / ≥ 360 KiB (`aarch64`)** | Measured in CI (`cargo run -- --measure` in `tests/stack-probe`): peaks of 704.6 KiB and 352.4 KiB. Inner frames exceed the 80 KiB wipe. |
 
 This matters most on `no_std` targets without stack guard pages, where a stack overflow silently corrupts adjacent memory. See [Secret zeroization](#secret-zeroization) for details and limitations.
 
@@ -270,6 +290,10 @@ Measured on an Apple M4 (24 GiB, macOS 26.7) with Rust 1.100.0 and Homebrew Open
 | Decrypt 100 MiB | 19.3 ms | 11.9 ms |
 | Encrypt 200 MiB | 38.5 ms | 23.8 ms |
 | Decrypt 200 MiB | 38.6 ms | 24.1 ms |
+
+## Sponsors
+
+<a href="https://dotenvx.com"><img alt="dotenvx" src="https://dotenvx.com/logo.png" width="200" height="200"/></a>
 
 ## Changelog
 

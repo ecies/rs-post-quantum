@@ -270,7 +270,8 @@ jobs:
         run: LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo run --release --target-dir target/portable
         working-directory: tests/stack-probe
 
-      # debug builds reach deeper than the wipe, so this only prints how deep each call goes (the README's debug figure)
+      # debug builds reach deeper than the wipe, so this prints how deep each call goes (the README's debug figure)
+      # without failing on the wipe checks. it still fails on a wrong result, or a call too close to the scan's end to measure
       - name: Probe (debug, measure only)
         run: cargo run -- --measure
         working-directory: tests/stack-probe
