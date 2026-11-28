@@ -9,8 +9,19 @@ use ecies_post_quantum::{Error, PublicKey, SecretKey, Seed, decrypt_with_config,
 
 type KeyPair = (SecretKey, PublicKey);
 
-const SCAN_SIZE: usize = 512 * 1024;
+/// Stack region painted and scanned below each call. Debug builds reach past 512 KiB on x86_64, so they scan more;
+/// the wider scan would only slow release builds, whose calls reach about 80 KiB.
+const SCAN_SIZE: usize = if cfg!(debug_assertions) {
+    2 * 1024 * 1024
+} else {
+    512 * 1024
+};
 const PAD_SIZE: usize = 16 * 1024;
+
+/// Untouched marker bytes required below a call's deepest write. With less, the call may have reached past the
+/// scanned region, so its depth is unknown and the case fails in every mode, `--measure` included. Large frames can
+/// skip bytes they never write, which a single byte at the bottom of the region would miss.
+const MIN_HEADROOM_BYTES: usize = 16 * 1024;
 const MARKER: u8 = 0xA5;
 
 /// Upper bound on bytes above `zeroize_stack`'s zeroed buffer (the outer public function's
@@ -128,6 +139,8 @@ fn snapshot_stack(low_addr: usize, high_addr: usize, out: &mut [u8]) {
 }
 
 struct ScanStats {
+    /// Bytes scanned below `sp_before`.
+    scanned_bytes: usize,
     /// Deepest byte below `sp_before` that differs from `MARKER` (peak stack depth of call + wipe).
     dirty_depth: usize,
     /// Distance from `sp_before` down to the top of the wipe's contiguous zero run (`None` if no wipe run found).
@@ -291,6 +304,7 @@ fn run_probe<R, F: FnOnce() -> R>(
 
     (
         ScanStats {
+            scanned_bytes: len,
             dirty_depth,
             outer_frame_bytes,
             wipe_run_bytes,
@@ -333,6 +347,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
     let mut max_outer_frame = 0usize;
     let mut max_below_wipe = 0usize;
     let mut cases_run = 0usize;
+    let mut clipped_cases = 0usize;
 
     // The public functions, as pointers whose value the optimizer can't see. Under LTO, a direct call can be inlined
     // into `call_under_pad`, whose frame lies above `sp_before`, and the scan would then miss the public function's
@@ -362,10 +377,17 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
         } else {
             false
         };
+        let clipped = stats.dirty_depth + MIN_HEADROOM_BYTES > stats.scanned_bytes;
         let failed = secret_fail || wipe_fail;
 
-        if measure_only || failed {
-            let status = if failed { "FAIL" } else { "OK  " };
+        if measure_only || failed || clipped {
+            let status = if clipped {
+                "CLIP"
+            } else if failed {
+                "FAIL"
+            } else {
+                "OK  "
+            };
             let outer_str = stats
                 .outer_frame_bytes
                 .map_or_else(|| "none".to_string(), |n| format!("{n} B"));
@@ -376,6 +398,9 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
         }
         if failed {
             failures += 1;
+        }
+        if clipped {
+            clipped_cases += 1;
         }
     };
 
@@ -684,9 +709,15 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
     }
 
     println!(
-        "\nSummary: cases={cases_run}, failures={failures}, max_dirty_depth={max_dirty_depth} B, max_outer_frame={max_outer_frame} B, max_below_wipe={max_below_wipe} B"
+        "\nSummary: cases={cases_run}, failures={failures}, clipped={clipped_cases}, max_dirty_depth={max_dirty_depth} B, max_outer_frame={max_outer_frame} B, max_below_wipe={max_below_wipe} B"
     );
-    if !measure_only && failures > 0 {
+    if clipped_cases > 0 {
+        eprintln!(
+            "{clipped_cases} case(s) left under {MIN_HEADROOM_BYTES} B of the {SCAN_SIZE} B scan untouched, so their \
+             depth is unknown: raise SCAN_SIZE"
+        );
+        ExitCode::FAILURE
+    } else if !measure_only && failures > 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -709,7 +740,7 @@ fn main() -> ExitCode {
         }
     }
 
-    // Run on a thread with an 8 MiB stack so 512 KiB scan frames have ample room on every OS.
+    // Run on a thread with an 8 MiB stack so the scan region (up to 2 MiB) has ample room on every OS.
     let handle = std::thread::Builder::new()
         .name("stack-probe".into())
         .stack_size(8 * 1024 * 1024)
