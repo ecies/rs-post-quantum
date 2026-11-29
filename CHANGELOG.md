@@ -4,6 +4,7 @@
 
 - Correct the debug-build stack figure documented in 0.1.1: calls reach 704.6 KiB on `x86_64` and 352.4 KiB on `aarch64`, so allow at least 710 KiB and 360 KiB, not up to about 500 KiB. On `x86_64`, the 500 KiB was the limit of `tests/stack-probe`'s 512 KiB scan, not a measurement
 - Scan 2 MiB of stack in `tests/stack-probe`'s debug builds, and fail any case that leaves under 16 KiB of the scan untouched, since its depth is then unknown, in every mode including `--measure`
+- Measure debug builds in CI with OpenSSL AES and with portable `libcrux` too. Neither goes deeper, so the debug figure above covers them
 - List the README's API reference as Rust signatures, and check their parameter and return types against the crate in a test
 
 ## 0.1.1
