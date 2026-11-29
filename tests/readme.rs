@@ -88,8 +88,12 @@ fn readme_api_reference_matches_the_crate() {
         ecies_post_quantum {
             pub fn encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
             pub fn decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
-            pub fn encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
-            pub fn decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
+            pub fn encrypt_with_config(
+                receiver_pk: &[u8], msg: &[u8], aad: &[u8], config: &Config
+            ) -> Result<Vec<u8>, Error>;
+            pub fn decrypt_with_config(
+                receiver_sk: &[u8], msg: &[u8], aad: &[u8], config: &Config
+            ) -> Result<Vec<u8>, Error>;
         }
     };
     expected.extend(api_block! {

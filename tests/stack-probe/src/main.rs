@@ -355,8 +355,9 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
     let generate_seed = black_box(generate_seed as fn() -> Result<Seed, Error>);
     let keypair_from_seed = black_box(keypair_from_seed as fn(AsymmetricAlgorithm, &[u8; 64]) -> KeyPair);
     let generate_keypair = black_box(generate_keypair as fn(AsymmetricAlgorithm) -> Result<KeyPair, Error>);
-    let encrypt_with_config = black_box(encrypt_with_config as fn(&[u8], &[u8], &Config) -> Result<Vec<u8>, Error>);
-    let decrypt_with_config = black_box(decrypt_with_config as fn(&[u8], &[u8], &Config) -> Result<Vec<u8>, Error>);
+    type WithConfig = fn(&[u8], &[u8], &[u8], &Config) -> Result<Vec<u8>, Error>;
+    let encrypt_with_config = black_box(encrypt_with_config as WithConfig);
+    let decrypt_with_config = black_box(decrypt_with_config as WithConfig);
 
     // Warm up dynamic linker / PLT entries (e.g. bzero/memset) before probing.
     let _ = keypair_from_seed(AsymmetricAlgorithm::MlKem768, &KNOWN_SEED);
@@ -549,6 +550,8 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
         // Precompute known K for KNOWN_M
         let (_expected_ct, known_k) = libcrux_encapsulate_known(alg, &pk_bytes, KNOWN_M);
         let msg = b"hello post-quantum stack probe message";
+        // every call passes AAD, so the ciphers' AAD code runs under the wipe too
+        let aad = b"stack probe entry name";
 
         for (cname, sym, nl) in cipher_configs() {
             let cfg = Config {
@@ -560,7 +563,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
 
             // Build a known ciphertext using KNOWN_M and KNOWN_NONCE
             set_rng_outputs(&[&KNOWN_M, &KNOWN_NONCE[..nlen]]);
-            let valid_payload = encrypt_with_config(&pk_bytes, msg, &cfg).expect("encrypt setup");
+            let valid_payload = encrypt_with_config(&pk_bytes, msg, aad, &cfg).expect("encrypt setup");
 
             let mut tampered_tag_payload = valid_payload.clone();
             let last = tampered_tag_payload.len() - 1;
@@ -589,7 +592,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
                 for round in 1..=2 {
                     set_rng_outputs(&[&KNOWN_M, &KNOWN_NONCE[..nlen]]);
                     let (stats, res) = run_probe(&mut snapshot_buf, &needles, &[], &[], || {
-                        encrypt_with_config(&pk_bytes, msg, &cfg)
+                        encrypt_with_config(&pk_bytes, msg, aad, &cfg)
                     });
                     let ct = res.expect("encrypt_with_config");
                     assert_eq!(ct, valid_payload);
@@ -642,7 +645,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
                     for round in 1..=2 {
                         let (stats, res) =
                             run_probe(&mut snapshot_buf, &dec_needles, &dk_pke_chunks, &s_hat_polys, || {
-                                decrypt_with_config(key_slice, &valid_payload, &cfg)
+                                decrypt_with_config(key_slice, &valid_payload, aad, &cfg)
                             });
                         assert_eq!(res.expect("decrypt ok"), msg);
                         let name = format!("{case_base}/r{round}");
@@ -656,7 +659,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
                     for round in 1..=2 {
                         let (stats, res) =
                             run_probe(&mut snapshot_buf, &dec_needles, &dk_pke_chunks, &s_hat_polys, || {
-                                decrypt_with_config(key_slice, &tampered_tag_payload, &cfg)
+                                decrypt_with_config(key_slice, &tampered_tag_payload, aad, &cfg)
                             });
                         assert_eq!(res.unwrap_err(), Error::InvalidMessage);
                         let name = format!("{case_base}/r{round}");
@@ -670,7 +673,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
                     for round in 1..=2 {
                         let (stats, res) =
                             run_probe(&mut snapshot_buf, &dec_needles, &dk_pke_chunks, &s_hat_polys, || {
-                                decrypt_with_config(key_slice, &truncated_after_ct, &cfg)
+                                decrypt_with_config(key_slice, &truncated_after_ct, aad, &cfg)
                             });
                         assert_eq!(res.unwrap_err(), Error::InvalidMessage);
                         let name = format!("{case_base}/r{round}");
@@ -698,7 +701,7 @@ fn run_suite(measure_only: bool, filter: Option<&str>) -> ExitCode {
                 ];
                 for round in 1..=2 {
                     let (stats, res) = run_probe(&mut snapshot_buf, &bad_needles, &dk_pke_chunks, &s_hat_polys, || {
-                        decrypt_with_config(&bad_hash_sk, &valid_payload, &cfg)
+                        decrypt_with_config(&bad_hash_sk, &valid_payload, aad, &cfg)
                     });
                     assert_eq!(res.unwrap_err(), Error::InvalidSecretKey);
                     let name = format!("{case_base}/r{round}");

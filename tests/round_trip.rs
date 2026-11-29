@@ -6,6 +6,7 @@ use ecies_post_quantum::{decrypt, decrypt_with_config, encrypt, encrypt_with_con
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const MSG: &[u8] = "hello world🌍".as_bytes();
+const AAD: &[u8] = b"DATABASE_PASSWORD";
 
 /// (parameter set, public key, expanded secret key and ciphertext lengths), from FIPS 203 table 3
 const LEVELS: [(AsymmetricAlgorithm, usize, usize, usize); 3] = [
@@ -47,13 +48,29 @@ fn round_trips_with_every_config() {
                 symmetric_nonce_length,
             };
             for msg in [&b""[..], MSG, &large] {
-                let encrypted = encrypt_with_config(pk.as_bytes(), msg, &config).unwrap();
-                let expected_length = ciphertext_length + nonce_length + 16 + msg.len();
-                assert_eq!(encrypted.len(), expected_length, "{config:?}");
+                for aad in [&b""[..], AAD] {
+                    let encrypted = encrypt_with_config(pk.as_bytes(), msg, aad, &config).unwrap();
+                    // the AAD isn't in the payload
+                    let expected_length = ciphertext_length + nonce_length + 16 + msg.len();
+                    assert_eq!(encrypted.len(), expected_length, "{config:?}");
 
-                let decrypted = decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap();
-                assert!(decrypted == msg, "{config:?}, {} bytes", msg.len());
+                    let decrypted = decrypt_with_config(sk.as_bytes(), &encrypted, aad, &config).unwrap();
+                    assert!(decrypted == msg, "{config:?}, {} bytes, {aad:?}", msg.len());
+                }
             }
         }
     }
+}
+
+#[test]
+fn empty_aad_and_the_default_config_work_like_encrypt_and_decrypt() {
+    let (sk, pk) = generate_keypair(AsymmetricAlgorithm::MlKem768).unwrap();
+    let config = Config::default();
+
+    let encrypted = encrypt_with_config(pk.as_bytes(), MSG, &[], &config).unwrap();
+    assert_eq!(decrypt(sk.as_bytes(), &encrypted).unwrap(), MSG);
+
+    let encrypted = encrypt(pk.as_bytes(), MSG).unwrap();
+    let decrypted = decrypt_with_config(sk.as_bytes(), &encrypted, &[], &config).unwrap();
+    assert_eq!(decrypted, MSG);
 }

@@ -16,8 +16,8 @@ type Aes256Gcm12 = aes_gcm::AesGcm<aes_gcm::aes::Aes256, aes_gcm::aead::consts::
 #[cfg(any(test, not(feature = "aes-openssl")))]
 type Aes256Gcm16 = aes_gcm::AesGcm<aes_gcm::aes::Aes256, aes_gcm::aead::consts::U16>;
 
-/// Symmetric encryption with a random nonce, appending `nonce || tag || encrypted` to `output`, which is left as it
-/// was on failure.
+/// Symmetric encryption with a random nonce that authenticates `aad`, appending `nonce || tag || encrypted` to
+/// `output`, which is left as it was on failure. The AAD isn't in the output.
 ///
 /// Fails with [`Error::RngFailure`] if no nonce can be drawn, and with [`Error::InvalidMessage`] if the cipher fails.
 pub(crate) fn sym_encrypt_into(
@@ -26,6 +26,7 @@ pub(crate) fn sym_encrypt_into(
     nonce_length: NonceLength,
     key: &[u8],
     plain: &[u8],
+    aad: &[u8],
 ) -> Result<(), Error> {
     let nonce_size = match algorithm {
         SymmetricAlgorithm::Aes256Gcm => nonce_length as usize,
@@ -34,10 +35,10 @@ pub(crate) fn sym_encrypt_into(
     let mut nonce = [0u8; XCHACHA20_NONCE_LENGTH];
     let nonce = &mut nonce[..nonce_size];
     getrandom::fill(nonce).map_err(|_| Error::RngFailure)?;
-    encrypt_into_with_nonce(output, algorithm, nonce_length, key, nonce, plain).ok_or(Error::InvalidMessage)
+    encrypt_into_with_nonce(output, algorithm, nonce_length, key, nonce, plain, aad).ok_or(Error::InvalidMessage)
 }
 
-/// Appends `nonce || tag || encrypted` to `output`, using the given nonce.
+/// Appends `nonce || tag || encrypted` to `output`, using the given nonce and authenticating `aad`.
 ///
 /// On failure, `output` is left as it was.
 fn encrypt_into_with_nonce(
@@ -47,25 +48,27 @@ fn encrypt_into_with_nonce(
     key: &[u8],
     nonce: &[u8],
     plain: &[u8],
+    aad: &[u8],
 ) -> Option<()> {
     match algorithm {
-        SymmetricAlgorithm::Aes256Gcm => aes_encrypt_into(output, nonce_length, key, nonce, plain),
-        SymmetricAlgorithm::XChaCha20 => aead::encrypt_into::<XChaCha20Poly1305>(output, key, nonce, plain),
+        SymmetricAlgorithm::Aes256Gcm => aes_encrypt_into(output, nonce_length, key, nonce, plain, aad),
+        SymmetricAlgorithm::XChaCha20 => aead::encrypt_into::<XChaCha20Poly1305>(output, key, nonce, plain, aad),
     }
 }
 
-/// Symmetric decryption of a `nonce || tag || encrypted` payload.
+/// Symmetric decryption of a `nonce || tag || encrypted` payload made with the same `aad`.
 ///
-/// Returns `None` if the key or payload is malformed, or if authentication fails.
+/// Returns `None` if the key or payload is malformed, or if authentication fails, as it does when the AAD differs.
 pub(crate) fn sym_decrypt(
     algorithm: SymmetricAlgorithm,
     nonce_length: NonceLength,
     key: &[u8],
     encrypted: &[u8],
+    aad: &[u8],
 ) -> Option<Vec<u8>> {
     match algorithm {
-        SymmetricAlgorithm::Aes256Gcm => aes_decrypt(nonce_length, key, encrypted),
-        SymmetricAlgorithm::XChaCha20 => aead::decrypt::<XChaCha20Poly1305>(key, encrypted),
+        SymmetricAlgorithm::Aes256Gcm => aes_decrypt(nonce_length, key, encrypted, aad),
+        SymmetricAlgorithm::XChaCha20 => aead::decrypt::<XChaCha20Poly1305>(key, encrypted, aad),
     }
 }
 
@@ -76,18 +79,19 @@ fn aes_encrypt_into(
     key: &[u8],
     nonce: &[u8],
     plain: &[u8],
+    aad: &[u8],
 ) -> Option<()> {
     match nonce_length {
-        NonceLength::Sixteen => aead::encrypt_into::<Aes256Gcm16>(output, key, nonce, plain),
-        NonceLength::Twelve => aead::encrypt_into::<Aes256Gcm12>(output, key, nonce, plain),
+        NonceLength::Sixteen => aead::encrypt_into::<Aes256Gcm16>(output, key, nonce, plain, aad),
+        NonceLength::Twelve => aead::encrypt_into::<Aes256Gcm12>(output, key, nonce, plain, aad),
     }
 }
 
 #[cfg(not(feature = "aes-openssl"))]
-fn aes_decrypt(nonce_length: NonceLength, key: &[u8], encrypted: &[u8]) -> Option<Vec<u8>> {
+fn aes_decrypt(nonce_length: NonceLength, key: &[u8], encrypted: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
     match nonce_length {
-        NonceLength::Sixteen => aead::decrypt::<Aes256Gcm16>(key, encrypted),
-        NonceLength::Twelve => aead::decrypt::<Aes256Gcm12>(key, encrypted),
+        NonceLength::Sixteen => aead::decrypt::<Aes256Gcm16>(key, encrypted, aad),
+        NonceLength::Twelve => aead::decrypt::<Aes256Gcm12>(key, encrypted, aad),
     }
 }
 
@@ -98,16 +102,17 @@ fn aes_encrypt_into(
     key: &[u8],
     nonce: &[u8],
     plain: &[u8],
+    aad: &[u8],
 ) -> Option<()> {
     if nonce.len() != nonce_length as usize {
         return None;
     }
-    openssl_aes::encrypt_into(output, key, nonce, plain)
+    openssl_aes::encrypt_into(output, key, nonce, plain, aad)
 }
 
 #[cfg(feature = "aes-openssl")]
-fn aes_decrypt(nonce_length: NonceLength, key: &[u8], encrypted: &[u8]) -> Option<Vec<u8>> {
-    openssl_aes::decrypt(key, nonce_length as usize, encrypted)
+fn aes_decrypt(nonce_length: NonceLength, key: &[u8], encrypted: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    openssl_aes::decrypt(key, nonce_length as usize, encrypted, aad)
 }
 
 #[cfg(test)]

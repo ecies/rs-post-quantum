@@ -9,7 +9,7 @@
 
 Post-quantum public-key encryption in Rust — the **ML-KEM (FIPS 203)** counterpart to [`eciesrs`](https://github.com/ecies/rs). Each encryption encapsulates a fresh 32-byte shared secret to the recipient's ML-KEM public key and encrypts the message with authenticated symmetric encryption (**AES-256-GCM** or **XChaCha20-Poly1305**).
 
-- **Wire-compatible with JavaScript/TypeScript:** payloads interoperate in both directions with [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum).
+- **Wire-compatible with JavaScript/TypeScript:** payloads without AAD interoperate in both directions with [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum).
 - **`no_std` + `alloc` and WASM ready:** supports native targets, `wasm32-unknown-unknown`, `wasm32-wasip2`, and embedded `no_std` targets (with an application-selected `getrandom` backend).
 - **Pure Rust by default:** this crate uses `#![forbid(unsafe_code)]`; enable the optional `aes-openssl` feature on native targets for faster bulk AES-256-GCM.
 
@@ -35,9 +35,36 @@ let encrypted = encrypt(pk.as_bytes(), msg).unwrap();
 assert_eq!(decrypt(sk.as_bytes(), &encrypted).unwrap(), msg);
 ```
 
+### Additional authenticated data (AAD)
+
+If you're storing encrypted values by name, you can use the entry name as AAD.
+The payload doesn't include the name, so pass it again when you decrypt the value.
+If someone swaps two entries, neither value will decrypt under the other entry's name.
+
+```rust
+use ecies_post_quantum::config::{AsymmetricAlgorithm, Config};
+use ecies_post_quantum::utils::generate_keypair;
+use ecies_post_quantum::{Error, decrypt_with_config, encrypt_with_config};
+
+let (sk, pk) = generate_keypair(AsymmetricAlgorithm::MlKem768).unwrap();
+let config = Config::default();
+
+let encrypted = encrypt_with_config(pk.as_bytes(), b"msg", b"DATABASE_PASSWORD", &config).unwrap();
+assert_eq!(
+    decrypt_with_config(sk.as_bytes(), &encrypted, b"DATABASE_PASSWORD", &config).unwrap(),
+    b"msg"
+);
+assert_eq!(
+    decrypt_with_config(sk.as_bytes(), &encrypted, b"API_TOKEN", &config),
+    Err(Error::InvalidMessage)
+);
+```
+
+`encrypt` and `decrypt` use empty AAD. `@ecies/post-quantum`'s `encrypt` and `decrypt` don't take AAD yet, so only payloads with empty AAD interoperate through them.
+
 ## Configuration
 
-Use `encrypt_with_config` and `decrypt_with_config` to pick a different ML-KEM parameter set, symmetric cipher, or AES-GCM nonce length:
+Use `encrypt_with_config` and `decrypt_with_config` to pick a different ML-KEM parameter set, symmetric cipher, or AES-GCM nonce length, with empty AAD if you don't need any:
 
 ```rust
 use ecies_post_quantum::config::{AsymmetricAlgorithm, Config, SymmetricAlgorithm};
@@ -51,8 +78,8 @@ let config = Config {
 };
 let (sk, pk) = generate_keypair(config.asymmetric_algorithm).unwrap();
 
-let encrypted = encrypt_with_config(pk.as_bytes(), b"hello", &config).unwrap();
-assert_eq!(decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap(), b"hello");
+let encrypted = encrypt_with_config(pk.as_bytes(), b"hello", &[], &config).unwrap();
+assert_eq!(decrypt_with_config(sk.as_bytes(), &encrypted, &[], &config).unwrap(), b"hello");
 ```
 
 > **Note:** Payloads carry no algorithm metadata. Both sides must agree on `Config` out of band.
@@ -78,7 +105,7 @@ assert_eq!(decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap(), b"h
 AES-256-GCM runs in pure Rust by default. On native targets, enable `aes-openssl` to accelerate large AES-256-GCM messages with OpenSSL (`XChaCha20` remains pure Rust):
 
 ```toml
-ecies-post-quantum = { version = "0.1", features = ["aes-openssl"] }
+ecies-post-quantum = { version = "0.2", features = ["aes-openssl"] }
 ```
 
 This links against the system OpenSSL library (on Windows, CI installs it via vcpkg).
@@ -113,14 +140,14 @@ When using seeds:
 
 ```rust,ignore
 // ecies_post_quantum
-/// Encrypts `msg` with the default `Config` (ML-KEM-768 + AES-256-GCM-16).
+/// Encrypts `msg` with the default `Config` (ML-KEM-768 + AES-256-GCM-16) and empty AAD.
 pub fn encrypt(receiver_pk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
-/// Decrypts a default-config payload using an expanded secret key or 64-byte seed.
+/// Decrypts a default-config payload with empty AAD, using an expanded secret key or 64-byte seed.
 pub fn decrypt(receiver_sk: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>;
-/// Encrypts `msg` with an explicit `Config`.
-pub fn encrypt_with_config(receiver_pk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
-/// Decrypts a payload with the matching `Config`, using an expanded secret key or 64-byte seed.
-pub fn decrypt_with_config(receiver_sk: &[u8], msg: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
+/// Encrypts `msg` with an explicit `Config`, authenticating `aad` (`&[]` for none) without including it.
+pub fn encrypt_with_config(receiver_pk: &[u8], msg: &[u8], aad: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
+/// Decrypts a payload with the matching `aad` and `Config`, using an expanded secret key or 64-byte seed.
+pub fn decrypt_with_config(receiver_sk: &[u8], msg: &[u8], aad: &[u8], config: &Config) -> Result<Vec<u8>, Error>;
 
 // ecies_post_quantum::utils
 /// Generates a key pair from the system RNG.
@@ -159,7 +186,7 @@ impl Seed {
 | --- | --- |
 | `InvalidPublicKey` | Wrong length for the parameter set, or failed the FIPS 203 modulus check. |
 | `InvalidSecretKey` | Neither a 64-byte seed nor a valid-length expanded key, or failed the FIPS 203 hash check. |
-| `InvalidMessage` | Decryption: payload is too short, tampered with, or encrypted for a different key or `Config`. Encryption: message exceeds the symmetric cipher's length limit. |
+| `InvalidMessage` | Decryption: payload is too short, tampered with, or encrypted for a different key, `Config`, or AAD. Encryption: message exceeds the symmetric cipher's length limit. |
 | `RngFailure` | The system random number generator failed. |
 
 `Error`, `config::AsymmetricAlgorithm`, and `config::SymmetricAlgorithm` are marked `#[non_exhaustive]`. The `consts` module exports the wire-format size constants: the ML-KEM ciphertext lengths (`ML_KEM_512_PKE_SIZE`, `ML_KEM_768_PKE_SIZE`, `ML_KEM_1024_PKE_SIZE`) and `XCHACHA20_NONCE_LENGTH`.
@@ -175,6 +202,7 @@ ML-KEM ciphertext || nonce (16, 12, or 24 B) || tag (16 B) || encrypted message
 - **Nonce:** 16 or 12 bytes for AES-256-GCM; 24 bytes for XChaCha20-Poly1305.
 - **Tag:** 16-byte AEAD authentication tag.
 - **Encrypted message:** same length as the plaintext.
+- **AAD:** authenticated by the tag as the AEAD's associated data, but not included in the payload. With empty AAD, payloads are the same as 0.1's.
 - **Total overhead:** `ML-KEM ciphertext + nonce + 16` bytes (1,120 bytes with the default ML-KEM-768 + AES-256-GCM-16 config).
 
 Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key), matching `@noble/post-quantum`'s `publicKey` and `secretKey`. A seed is the 64-byte concatenation `d || z` from FIPS 203.
@@ -186,7 +214,7 @@ Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key)
 | Secret key (seed) | 64 | 64 | 64 |
 | ML-KEM ciphertext | 768 | 1,088 | 1,568 |
 
-CI tests interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher configuration (AES-256-GCM with 16- and 12-byte nonces, and XChaCha20-Poly1305), on both `x86_64` (AVX2) and `aarch64` (NEON):
+CI tests interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher configuration (AES-256-GCM with 16- and 12-byte nonces, and XChaCha20-Poly1305), on both `x86_64` (AVX2) and `aarch64` (NEON). Its `encrypt` and `decrypt` take no AAD yet, so these payloads have empty AAD:
 
 - JavaScript decrypts payloads encrypted by Rust (both pure Rust and `aes-openssl` builds).
 - Rust decrypts payloads encrypted by JavaScript, using both committed vectors and freshly generated payloads on every run.

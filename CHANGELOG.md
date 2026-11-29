@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `encrypt_with_config` and `decrypt_with_config` take additional authenticated data (AAD) before the config, as in `eciesrs` 0.2.16: `encrypt_with_config(receiver_pk, msg, aad, config)`. The AEAD tag authenticates the AAD, which isn't included in the payload, so decryption needs the same bytes and returns `Error::InvalidMessage` for any others. Pass `&[]` for none, which gives the same payloads as 0.1. `encrypt` and `decrypt` use empty AAD
+- With `aes-openssl`, feed AAD to OpenSSL in 1 GiB chunks, as with messages, since rust-openssl panics on more than `i32::MAX` bytes in one call
+- Pass AAD in every `tests/stack-probe` encryption and decryption, so the wipe checks cover the ciphers' AAD code
+- Document AAD in the README, and that only payloads with empty AAD interoperate through `@ecies/post-quantum`'s `encrypt` and `decrypt`, since they take none yet
+
 ## 0.1.2
 
 - Correct the debug-build stack figure documented in 0.1.1: calls reach 704.6 KiB on `x86_64` and 352.4 KiB on `aarch64`, so allow at least 710 KiB and 360 KiB, not up to about 500 KiB. On `x86_64`, the 500 KiB was the limit of `tests/stack-probe`'s 512 KiB scan, not a measurement

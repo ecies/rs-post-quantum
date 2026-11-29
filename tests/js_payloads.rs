@@ -50,9 +50,10 @@ fn decrypts_payloads_from_js() {
             };
             let payload = js_payload(&format!("{asymmetric_name} {symmetric_names}"));
 
-            let by_seed = decrypt_with_config(&seed(), &payload, &config);
+            // @ecies/post-quantum's `encrypt` takes no AAD
+            let by_seed = decrypt_with_config(&seed(), &payload, &[], &config);
             assert_eq!(by_seed.as_deref(), Ok(MSG), "{config:?} seed");
-            let by_expanded_key = decrypt_with_config(sk.as_bytes(), &payload, &config);
+            let by_expanded_key = decrypt_with_config(sk.as_bytes(), &payload, &[], &config);
             assert_eq!(by_expanded_key.as_deref(), Ok(MSG), "{config:?} expanded key");
         }
     }

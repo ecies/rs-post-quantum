@@ -27,7 +27,8 @@ fn main() {
                 symmetric_algorithm,
                 symmetric_nonce_length,
             };
-            let payload = encrypt_with_config(pk.as_bytes(), b"hello world", &config).unwrap();
+            // @ecies/post-quantum's `decrypt` takes no AAD
+            let payload = encrypt_with_config(pk.as_bytes(), b"hello world", &[], &config).unwrap();
             println!("{asymmetric_name} {symmetric_names} {}", hex::encode(payload));
         }
     }
