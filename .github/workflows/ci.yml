@@ -270,8 +270,17 @@ jobs:
         run: LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo run --release --target-dir target/portable
         working-directory: tests/stack-probe
 
-      # debug builds reach deeper than the wipe, so this prints how deep each call goes (the README's debug figure)
-      # without failing on the wipe checks. it still fails on a wrong result, or a call too close to the scan's end to measure
-      - name: Probe (debug, measure only)
+      # debug builds reach deeper than the wipe, so these print how deep each call goes (the README's debug figure is the
+      # deepest of them) without failing on the wipe checks. they still fail on a wrong result, or a call too close to the
+      # scan's end to measure
+      - name: Probe (debug, pure Rust, measure only)
         run: cargo run -- --measure
+        working-directory: tests/stack-probe
+
+      - name: Probe (debug, OpenSSL AES, measure only)
+        run: cargo run --features aes-openssl -- --measure
+        working-directory: tests/stack-probe
+
+      - name: Probe (debug, portable libcrux, measure only)
+        run: LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo run --target-dir target/portable -- --measure
         working-directory: tests/stack-probe
