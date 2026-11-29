@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Breaking:** `encrypt_with_config` and `decrypt_with_config` take additional authenticated data (AAD) before the config, as in `eciesrs` 0.2.16: `encrypt_with_config(receiver_pk, msg, aad, config)`. The AEAD tag authenticates the AAD, which isn't included in the payload, so decryption needs the same bytes and returns `Error::InvalidMessage` for any others. Pass `&[]` for none, which gives the same payloads as 0.1. `encrypt` and `decrypt` use empty AAD
 - With `aes-openssl`, feed AAD to OpenSSL in 1 GiB chunks, as with messages, since rust-openssl panics on more than `i32::MAX` bytes in one call
