@@ -245,7 +245,7 @@ Key derivation (`generate_keypair`, `keypair_from_seed`), encryption, and decryp
 | Build profile | Recommended free stack | Notes |
 | --- | --- | --- |
 | Optimized (`--release`, `opt-level = "s"`, LTO) | **≥ 84 KiB** | Inner frames stay within 80 KiB and unwind before the wipe; the 4 KiB margin covers the outer frame and call overhead. |
-| Debug (unoptimized) | **≥ 710 KiB (`x86_64`) / ≥ 360 KiB (`aarch64`)** | Measured in CI (`cargo run -- --measure` in `tests/stack-probe`, also with `aes-openssl` and portable `libcrux`): peaks of 704.6 KiB and 352.4 KiB. Inner frames exceed the 80 KiB wipe. |
+| Debug (unoptimized) | **≥ 710 KiB (`x86_64`) / ≥ 360 KiB (`aarch64`)** | Measured in CI (`cargo run -- --measure` in `tests/stack-probe`, also with `aes-openssl` and portable `libcrux`): peaks of 704.7 KiB and 352.5 KiB. Inner frames exceed the 80 KiB wipe. |
 
 This matters most on `no_std` targets without stack guard pages, where a stack overflow silently corrupts adjacent memory. See [Secret zeroization](#secret-zeroization) for details and limitations.
 
