@@ -5,17 +5,19 @@ use alloc::vec::Vec;
 
 const KEY_LENGTH: usize = 32;
 const TAG_LENGTH: usize = 16;
-/// rust-openssl panics on more than `i32::MAX` bytes in one call, so longer messages go through in chunks
+/// rust-openssl panics on more than `i32::MAX` bytes in one call, so longer messages and AAD go through in chunks
 const CHUNK_LENGTH: usize = 1 << 30;
 
-/// OpenSSL AES-256-GCM encryption, appending `nonce || tag || encrypted` to `output`.
+/// OpenSSL AES-256-GCM encryption that authenticates `aad`, appending `nonce || tag || encrypted` to `output`.
 ///
 /// On failure, `output` is left as it was.
-pub(super) fn encrypt_into(output: &mut Vec<u8>, key: &[u8], nonce: &[u8], plain: &[u8]) -> Option<()> {
+pub(super) fn encrypt_into(output: &mut Vec<u8>, key: &[u8], nonce: &[u8], plain: &[u8], aad: &[u8]) -> Option<()> {
     if key.len() != KEY_LENGTH {
         return None;
     }
     let mut crypter = Crypter::new(Cipher::aes_256_gcm(), Mode::Encrypt, key, Some(nonce)).ok()?;
+    // GCM takes the AAD before any data
+    update_aad(&mut crypter, aad)?;
 
     let base = output.len();
     let tag_start = base + nonce.len();
@@ -33,8 +35,8 @@ pub(super) fn encrypt_into(output: &mut Vec<u8>, key: &[u8], nonce: &[u8], plain
     result
 }
 
-/// OpenSSL AES-256-GCM decryption of a `nonce || tag || encrypted` payload
-pub(super) fn decrypt(key: &[u8], nonce_length: usize, encrypted: &[u8]) -> Option<Vec<u8>> {
+/// OpenSSL AES-256-GCM decryption of a `nonce || tag || encrypted` payload made with the same `aad`
+pub(super) fn decrypt(key: &[u8], nonce_length: usize, encrypted: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
     if key.len() != KEY_LENGTH || encrypted.len() < nonce_length + TAG_LENGTH {
         return None;
     }
@@ -42,6 +44,7 @@ pub(super) fn decrypt(key: &[u8], nonce_length: usize, encrypted: &[u8]) -> Opti
     let (nonce, rest) = encrypted.split_at(nonce_length);
     let (tag, encrypted) = rest.split_at(TAG_LENGTH);
     let mut crypter = Crypter::new(Cipher::aes_256_gcm(), Mode::Decrypt, key, Some(nonce)).ok()?;
+    update_aad(&mut crypter, aad)?;
 
     let mut plain = alloc::vec![0u8; encrypted.len()];
     // the same order as rust-openssl's `decrypt_aead`: the tag goes in after the data, before finalizing
@@ -54,6 +57,14 @@ pub(super) fn decrypt(key: &[u8], nonce_length: usize, encrypted: &[u8]) -> Opti
         return None;
     }
     Some(plain)
+}
+
+/// Feeds `aad` to the cipher, which authenticates it without encrypting it
+fn update_aad(crypter: &mut Crypter, aad: &[u8]) -> Option<()> {
+    for chunk in aad.chunks(CHUNK_LENGTH) {
+        crypter.aad_update(chunk).ok()?;
+    }
+    Some(())
 }
 
 /// Runs `input` through the cipher into `output`, which has the same length

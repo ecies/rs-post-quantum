@@ -54,11 +54,11 @@ fn decrypts_with_the_seed_as_with_the_expanded_key() {
             ..Config::default()
         };
         let (sk, pk) = keypair_from_seed(asymmetric_algorithm, &seed());
-        let encrypted = encrypt_with_config(pk.as_bytes(), MSG, &config).unwrap();
+        let encrypted = encrypt_with_config(pk.as_bytes(), MSG, &[], &config).unwrap();
 
-        let by_seed = decrypt_with_config(&seed(), &encrypted, &config);
+        let by_seed = decrypt_with_config(&seed(), &encrypted, &[], &config);
         assert_eq!(by_seed.as_deref(), Ok(MSG), "{asymmetric_algorithm:?} seed");
-        let by_expanded_key = decrypt_with_config(sk.as_bytes(), &encrypted, &config);
+        let by_expanded_key = decrypt_with_config(sk.as_bytes(), &encrypted, &[], &config);
         assert_eq!(
             by_expanded_key.as_deref(),
             Ok(MSG),
@@ -79,10 +79,10 @@ fn rejects_a_payload_for_another_seed() {
             ..Config::default()
         };
         let (_, pk) = keypair_from_seed(asymmetric_algorithm, &seed());
-        let encrypted = encrypt_with_config(pk.as_bytes(), MSG, &config).unwrap();
+        let encrypted = encrypt_with_config(pk.as_bytes(), MSG, &[], &config).unwrap();
 
         // any 64 bytes are a valid seed, so a wrong one fails at authentication, like a wrong expanded key
-        let result = decrypt_with_config(&other_seed, &encrypted, &config);
+        let result = decrypt_with_config(&other_seed, &encrypted, &[], &config);
         assert_eq!(result, Err(Error::InvalidMessage), "{asymmetric_algorithm:?}");
     }
 }

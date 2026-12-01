@@ -103,11 +103,11 @@ fn rejects_keys_from_another_parameter_set() {
         ..Config::default()
     };
     assert_eq!(
-        encrypt_with_config(pk_768.as_bytes(), MSG, &config_512),
+        encrypt_with_config(pk_768.as_bytes(), MSG, &[], &config_512),
         Err(Error::InvalidPublicKey)
     );
     assert_eq!(
-        decrypt_with_config(sk_768.as_bytes(), &encrypted, &config_512),
+        decrypt_with_config(sk_768.as_bytes(), &encrypted, &[], &config_512),
         Err(Error::InvalidSecretKey)
     );
 }
@@ -137,7 +137,25 @@ fn rejects_a_payload_decrypted_with_another_cipher() {
     };
 
     assert_eq!(
-        decrypt_with_config(sk.as_bytes(), &encrypted, &xchacha20),
+        decrypt_with_config(sk.as_bytes(), &encrypted, &[], &xchacha20),
         Err(Error::InvalidMessage)
     );
+}
+
+#[test]
+fn rejects_a_payload_decrypted_with_another_aad() {
+    let (sk, pk) = generate_keypair(AsymmetricAlgorithm::MlKem768).unwrap();
+    let config = Config::default();
+    let encrypted = encrypt_with_config(pk.as_bytes(), MSG, b"DATABASE_PASSWORD", &config).unwrap();
+    assert_eq!(
+        decrypt_with_config(sk.as_bytes(), &encrypted, b"DATABASE_PASSWORD", &config).as_deref(),
+        Ok(MSG)
+    );
+
+    // another entry's name, and none, which is what `decrypt` passes
+    assert_eq!(
+        decrypt_with_config(sk.as_bytes(), &encrypted, b"API_TOKEN", &config),
+        Err(Error::InvalidMessage)
+    );
+    assert_eq!(decrypt(sk.as_bytes(), &encrypted), Err(Error::InvalidMessage));
 }

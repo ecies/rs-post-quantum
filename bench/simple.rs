@@ -35,13 +35,13 @@ fn encrypt_and_decrypt(c: &mut Criterion) {
                 ..Config::default()
             };
             let (sk, pk) = generate_keypair(asymmetric_algorithm).unwrap();
-            let encrypted = encrypt_with_config(pk.as_bytes(), &msg, &config).unwrap();
+            let encrypted = encrypt_with_config(pk.as_bytes(), &msg, &[], &config).unwrap();
 
             group.bench_function(BenchmarkId::new("encrypt", name), |b| {
-                b.iter(|| encrypt_with_config(pk.as_bytes(), &msg, &config).unwrap())
+                b.iter(|| encrypt_with_config(pk.as_bytes(), &msg, &[], &config).unwrap())
             });
             group.bench_function(BenchmarkId::new("decrypt", name), |b| {
-                b.iter(|| decrypt_with_config(sk.as_bytes(), &encrypted, &config).unwrap())
+                b.iter(|| decrypt_with_config(sk.as_bytes(), &encrypted, &[], &config).unwrap())
             });
         }
         group.finish();
