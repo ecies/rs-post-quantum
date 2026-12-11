@@ -9,7 +9,7 @@
 
 Post-quantum public-key encryption in Rust — the **ML-KEM (FIPS 203)** counterpart to [`eciesrs`](https://github.com/ecies/rs). Each encryption encapsulates a fresh 32-byte shared secret to the recipient's ML-KEM public key and encrypts the message with authenticated symmetric encryption (**AES-256-GCM** or **XChaCha20-Poly1305**).
 
-- **Wire-compatible with JavaScript/TypeScript:** payloads without AAD interoperate in both directions with [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum).
+- **Wire-compatible with JavaScript/TypeScript:** payloads interoperate in both directions with [`@ecies/post-quantum`](https://github.com/ecies/js-post-quantum) (0.0.3 or later for AAD).
 - **`no_std` + `alloc` and WASM ready:** supports native targets, `wasm32-unknown-unknown`, `wasm32-wasip2`, and embedded `no_std` targets (with an application-selected `getrandom` backend).
 - **Pure Rust by default:** this crate uses `#![forbid(unsafe_code)]`; enable the optional `aes-openssl` feature on native targets for faster bulk AES-256-GCM.
 
@@ -60,7 +60,7 @@ assert_eq!(
 );
 ```
 
-`encrypt` and `decrypt` use empty AAD. `@ecies/post-quantum`'s `encrypt` and `decrypt` don't take AAD yet, so only payloads with empty AAD interoperate through them.
+`encrypt` and `decrypt` use empty AAD. In `@ecies/post-quantum` 0.0.3 and later, AAD is the last argument of `encrypt` and `decrypt`, after the config: `encrypt(publicKey, data, config, aad)`.
 
 ## Configuration
 
@@ -214,10 +214,12 @@ Keys follow FIPS 203 directly (encapsulation key and expanded decapsulation key)
 | Secret key (seed) | 64 | 64 | 64 |
 | ML-KEM ciphertext | 768 | 1,088 | 1,568 |
 
-CI tests interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher configuration (AES-256-GCM with 16- and 12-byte nonces, and XChaCha20-Poly1305), on both `x86_64` (AVX2) and `aarch64` (NEON). Its `encrypt` and `decrypt` take no AAD yet, so these payloads have empty AAD:
+CI tests interoperability in both directions against `@ecies/post-quantum` from npm across every ML-KEM parameter set and symmetric cipher configuration (AES-256-GCM with 16- and 12-byte nonces, and XChaCha20-Poly1305), each without AAD and with it, on both `x86_64` (AVX2) and `aarch64` (NEON):
 
 - JavaScript decrypts payloads encrypted by Rust (both pure Rust and `aes-openssl` builds).
 - Rust decrypts payloads encrypted by JavaScript, using both committed vectors and freshly generated payloads on every run.
+
+On Node.js, `@ecies/post-quantum` 0.0.3 throws on a message or AAD of 2 GiB or more, since it passes each to `node:crypto` in one call. This crate handles both at that size, so such a payload from Rust won't decrypt there.
 
 ## WASM, `no_std`, and stack requirements
 

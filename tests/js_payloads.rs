@@ -5,13 +5,15 @@ use ecies_post_quantum::utils::keypair_from_seed;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
-/// `encrypt(publicKey, "hello world", config)` of `@ecies/post-quantum` 0.0.2, to the keys that `keygen(seed)` derives
-/// from the seed 0, 1, ..., 63. One per line: the config in its JS names, then the payload in hex.
+/// `encrypt(publicKey, "hello world", config, aad)` of `@ecies/post-quantum` 0.0.3, without AAD and with the AAD
+/// "entry-name", to the keys that `keygen(seed)` derives from the seed 0, 1, ..., 63. One per line: the config in its JS
+/// names, then the AAD if any, then the payload in hex.
 ///
 /// Made by `node tests/js/payloads.mjs encrypt`, after `npm ci` in `tests/js`. CI also runs this test on fresh ones.
 const JS_PAYLOADS: &str = include_str!("js_payloads.txt");
 
 const MSG: &[u8] = b"hello world";
+const AAD: &str = "entry-name";
 
 const ASYMMETRIC: [(AsymmetricAlgorithm, &str); 3] = [
     (AsymmetricAlgorithm::MlKem512, "ml-kem-512"),
@@ -29,13 +31,14 @@ fn seed() -> [u8; 64] {
     core::array::from_fn(|i| i as u8)
 }
 
-fn js_payload(config_names: &str) -> Vec<u8> {
-    let prefix = format!("{config_names} ");
-    let line = JS_PAYLOADS
+fn js_payload(names: &str) -> Vec<u8> {
+    // match everything but the payload, the last word: the names without AAD also begin the line with it
+    let (_, payload) = JS_PAYLOADS
         .lines()
-        .find(|line| line.starts_with(&prefix))
-        .unwrap_or_else(|| panic!("no payload for {config_names}"));
-    hex::decode(&line[prefix.len()..]).unwrap()
+        .filter_map(|line| line.rsplit_once(' '))
+        .find(|(line_names, _)| *line_names == names)
+        .unwrap_or_else(|| panic!("no payload for {names}"));
+    hex::decode(payload).unwrap()
 }
 
 #[test]
@@ -48,13 +51,15 @@ fn decrypts_payloads_from_js() {
                 symmetric_algorithm,
                 symmetric_nonce_length,
             };
-            let payload = js_payload(&format!("{asymmetric_name} {symmetric_names}"));
+            let names = format!("{asymmetric_name} {symmetric_names}");
 
-            // @ecies/post-quantum's `encrypt` takes no AAD
-            let by_seed = decrypt_with_config(&seed(), &payload, &[], &config);
-            assert_eq!(by_seed.as_deref(), Ok(MSG), "{config:?} seed");
-            let by_expanded_key = decrypt_with_config(sk.as_bytes(), &payload, &[], &config);
-            assert_eq!(by_expanded_key.as_deref(), Ok(MSG), "{config:?} expanded key");
+            for (names, aad) in [(names.clone(), &b""[..]), (format!("{names} {AAD}"), AAD.as_bytes())] {
+                let payload = js_payload(&names);
+                let by_seed = decrypt_with_config(&seed(), &payload, aad, &config);
+                assert_eq!(by_seed.as_deref(), Ok(MSG), "{names} seed");
+                let by_expanded_key = decrypt_with_config(sk.as_bytes(), &payload, aad, &config);
+                assert_eq!(by_expanded_key.as_deref(), Ok(MSG), "{names} expanded key");
+            }
         }
     }
 }
