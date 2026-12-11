@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ecies/post-quantum": "0.0.2"
+    "@ecies/post-quantum": "0.0.3"
   }
 }
