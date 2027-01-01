@@ -22,7 +22,7 @@ repository = "https://github.com/ecies/rs-post-quantum"
 
 [dependencies]
 # ml-kem. 0.0.x, so pinned exactly: each release can break
-libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024"] }
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024"] }
 
 # symmetric ciphers. zeroize wipes their key state on drop
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "zeroize"] }
